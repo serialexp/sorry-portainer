@@ -1,8 +1,8 @@
 # Stack image updates — Design
 
-Status: implemented, not released; open: wording for states the design does not cover
+Status: implemented; Update all (protocol version 6) not released; open: wording for states the design does not cover
 Owner: Bart
-Last updated: 2026-11-10
+Last updated: 2026-11-16
 
 ## Implementation status
 
@@ -82,6 +82,28 @@ Tick items as they land and move them to Done.
   design's "Pulling new image…" and "Recreating container…" ("Updating…"
   before the first step). Seen in the dev dashboard on 2026-11-10.
 
+- [x] **Extended — Update all.** Bart (2026-11-16) asked to update every
+  image at once and chose "Pull all, then one recreate" and the button
+  "Next to 'N updates'". `stacks.update` takes a list of services
+  (`StackUpdateRequest.Services`, protocol version 6). The agent pulls
+  every distinct image first, at most 3 at a time, 5 minutes each; only
+  when every pull succeeded does it run one `up -d --force-recreate
+  <services…>`, and the result check covers every service. A failed pull
+  recreates nothing, and the output says so. The Services header shows
+  "Update all" when two or more services are behind (with one, the row's
+  Update does the same), with the per-service amber confirm strip listing
+  each service; the rows being updated show the progress steps. The whole
+  update has a 15-minute budget (`stacks.UpdateTimeout`); the master waits
+  a minute longer (before, it gave up after 6 minutes while the agent
+  could take 10). Tests: `internal/stacks/images_test.go` (order and
+  duplicates, unknown and refused services, a failed pull recreating
+  nothing, the stopped-stack message, every service checked),
+  `TestRealPodmanUpdateRecreatesSeveralServicesTogether` (two services recreated by one podman-compose
+  1.0.6 call, a third untouched), web API, `tests/image-updates.test.mjs`.
+  In the dev dashboard on 2026-11-16: one `up -d --force-recreate box deb`,
+  `side` left running, the result "Updated box and deb"; single-service
+  Update still worked; the strip fits at phone width.
+
 ### Outstanding
 
 - [ ] **Open — states the design does not cover.** Images pinned by digest,
@@ -116,6 +138,8 @@ agent finds out and how it updates.
 - Background checks or notifications. A check happens when the stack page
   opens or on Check now.
 - Updating every service at once, or the stack list showing updates.
+  Follow-up (2026-11-16): updating every service at once is built (see
+  "Update all" in Done); the stack list still does not show updates.
 - Images built from a `build:` section.
 
 ## How a check works
@@ -183,6 +207,12 @@ that the service came back.
 The update forgets the cached check of the reference, so the next check sees
 the new state. The update does not change the stack's desired state.
 
+Follow-up (2026-11-16, Update all): the request is now
+`{"services": ["a", "b"]}`, one service or several. Every distinct image is
+pulled first; only when all pulls succeed are the services recreated, by
+one `up -d --force-recreate a b`, and each is checked as above. A failed
+pull recreates nothing. One service is the same update as before.
+
 ## Protocol
 
 ```go
@@ -194,11 +224,13 @@ type ServiceImage struct {
 	LatestCreated, CheckedAt int64 // unix seconds
 	Error string
 }
-type StackUpdateRequest struct { Name, Service string }
+type StackUpdateRequest struct { Name string; Services []string } // protocol version 6
 ```
 
 `stacks.images` runs on a 45-second relay timeout (several HEADs plus a
-config fetch); `stacks.update` on the stack operation timeout.
+config fetch). `stacks.update` was first on the stack operation timeout;
+since Update all it has its own budget, `stacks.UpdateTimeout` (15
+minutes) in the agent and a minute more in the master.
 
 ## Performance
 

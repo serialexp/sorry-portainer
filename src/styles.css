@@ -1636,6 +1636,13 @@ h2 {
 .stack-services-tools .small-button.checking .icon {
   animation: spin 1s linear infinite;
 }
+.stack-services-tools > .add-button {
+  min-height: 34px;
+  padding: 0 12px;
+}
+.stack-services-confirm {
+  padding: 0 22px 14px;
+}
 .warn-chip.dotted {
   display: inline-flex;
   align-items: center;

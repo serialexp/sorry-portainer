@@ -50,11 +50,11 @@ func TestUpdateReportsTheAgentsSteps(t *testing.T) {
 	}
 	done := make(chan answer, 1)
 	go func() {
-		operation, err := h.remote.UpdateStackService(context.Background(), "local-b", "homes", "app", func(step string) { steps <- step })
+		operation, err := h.remote.UpdateStackServices(context.Background(), "local-b", "homes", []string{"app"}, func(step string) { steps <- step })
 		done <- answer{operation, err}
 	}()
 	request := readMessage(t, conn)
-	if request.Operation != "stacks.update" || string(request.Payload) != `{"name":"homes","service":"app"}` {
+	if request.Operation != "stacks.update" || string(request.Payload) != `{"name":"homes","services":["app"]}` {
 		t.Fatalf("request = %s %s", request.Operation, request.Payload)
 	}
 	// Progress for another request is dropped, and the session survives it.
@@ -90,7 +90,7 @@ func TestSlowProgressReaderSeesTheLatestStepAndBlocksNothing(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		first := true
-		_, err := h.remote.UpdateStackService(context.Background(), "local-b", "homes", "app", func(step string) {
+		_, err := h.remote.UpdateStackServices(context.Background(), "local-b", "homes", []string{"app"}, func(step string) {
 			seen <- step
 			if first {
 				first = false

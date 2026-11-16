@@ -41,7 +41,7 @@ const (
 // Version 4 added stack secrets (secrets.sync, secrets.retain, and the
 // secret fields of HostInfo). Version 5 added registry logins
 // (registries.sync, registries.test, HostInfo.RegistrySetID).
-const Version = 5
+const Version = 6
 
 // MaxMessageSize bounds one encoded relay message in either direction. Stack
 // operation output is capped at 1 MiB before JSON escaping, and inventories are
@@ -425,12 +425,12 @@ const (
 	UpdateRecreating = "recreating"
 )
 
-// StackUpdateRequest pulls the image of one service and, when the stack
-// runs, recreates the service. The agent reports UpdatePulling, then
-// UpdateRecreating when it recreates.
+// StackUpdateRequest pulls the images of Services and, when the stack runs
+// and every pull worked, recreates them together. The agent reports
+// UpdatePulling, then UpdateRecreating when it recreates.
 type StackUpdateRequest struct {
-	Name    string `json:"name"`
-	Service string `json:"service"`
+	Name     string   `json:"name"`
+	Services []string `json:"services"`
 }
 
 type StackSave struct {

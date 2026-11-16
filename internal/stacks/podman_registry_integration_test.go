@@ -255,7 +255,7 @@ func TestRealPodmanPrivateRegistry(t *testing.T) {
 
 	// 4. Update pulls the new version of the private tag.
 	reg.push(t, ctx, base, app+":1", "v2")
-	update, err := manager.Update(ctx, "priv", "app", nil)
+	update, err := manager.Update(ctx, "priv", []string{"app"}, nil)
 	outputs = append(outputs, update.Output)
 	if err != nil || !update.Success {
 		t.Fatalf("update: %v\n%s", err, update.Output)

@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 
 	"github.com/serialexp/sorry-portainer/internal/protocol"
 )
 
-// updateService pulls a service's image and recreates it, telling the
+// updateServices pulls the images of the services the body names
+// ({"services": ["app", "db"]}) and recreates them together, telling the
 // dashboard each step as the agent starts it. The answer is a stream of
 // server-sent events once the agent reports its first step:
 //
@@ -18,14 +20,14 @@ import (
 //
 // A failure before the first step (an unknown host, an agent that refuses
 // the request) is an ordinary HTTP error, as for the other routes.
-func (s *Server) updateService(w http.ResponseWriter, r *http.Request, host, stack string) {
+func (s *Server) updateServices(w http.ResponseWriter, r *http.Request, host, stack string) {
 	var request protocol.StackUpdateRequest
-	if jsonDecode(w, r, &request) != nil || request.Service == "" {
-		http.Error(w, "service is required", http.StatusBadRequest)
+	if jsonDecode(w, r, &request) != nil || len(request.Services) == 0 || slices.Contains(request.Services, "") {
+		http.Error(w, "services are required", http.StatusBadRequest)
 		return
 	}
 	events := &eventStream{w: w}
-	operation, err := s.relay.UpdateStackService(r.Context(), host, stack, request.Service, func(step string) {
+	operation, err := s.relay.UpdateStackServices(r.Context(), host, stack, request.Services, func(step string) {
 		events.send("step", protocol.Progress{Step: step})
 	})
 	if !events.started {

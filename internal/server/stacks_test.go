@@ -28,7 +28,7 @@ type stackRelay struct {
 	// removed names the volume or image the last removal asked for.
 	removed string
 	// imagesForced is the force flag of the last image check; updated is
-	// "stack/service" of the last update.
+	// "stack/service,service" of the last update.
 	imagesForced bool
 	updated      string
 	// steps are reported, in order, by each update.
@@ -86,8 +86,8 @@ func (r *stackRelay) StackImages(_ context.Context, _ string, name string, force
 	r.imagesForced = force
 	return protocol.StackImages{Name: name, Services: []protocol.ServiceImage{{Service: "app", Status: protocol.ImageBehind}}}, r.err
 }
-func (r *stackRelay) UpdateStackService(_ context.Context, _ string, name, service string, onStep func(string)) (protocol.StackOperation, error) {
-	r.updated = name + "/" + service
+func (r *stackRelay) UpdateStackServices(_ context.Context, _ string, name string, services []string, onStep func(string)) (protocol.StackOperation, error) {
+	r.updated = name + "/" + strings.Join(services, ",")
 	for _, step := range r.steps {
 		onStep(step)
 	}
@@ -191,12 +191,16 @@ func TestStackImagesHTTP(t *testing.T) {
 	if w.Code != http.StatusOK || !relay.imagesForced {
 		t.Fatalf("forced images = %d (forced %v)", w.Code, relay.imagesForced)
 	}
-	w = authenticatedStackRequest(t, s, http.MethodPost, "/api/hosts/host/stacks/web/update", `{"service":"app"}`)
+	w = authenticatedStackRequest(t, s, http.MethodPost, "/api/hosts/host/stacks/web/update", `{"services":["app"]}`)
 	if w.Code != http.StatusOK || relay.updated != "web/app" || !strings.Contains(w.Body.String(), `"operation":"update"`) {
 		t.Fatalf("update = %d (updated %q): %s", w.Code, relay.updated, w.Body.String())
 	}
+	w = authenticatedStackRequest(t, s, http.MethodPost, "/api/hosts/host/stacks/web/update", `{"services":["app","db"]}`)
+	if w.Code != http.StatusOK || relay.updated != "web/app,db" {
+		t.Fatalf("update of two = %d (updated %q): %s", w.Code, relay.updated, w.Body.String())
+	}
 	relay.updated = ""
-	for _, body := range []string{`{}`, `not json`} {
+	for _, body := range []string{`{}`, `not json`, `{"services":[]}`, `{"services":["app",""]}`, `{"service":"app"}`} {
 		w = authenticatedStackRequest(t, s, http.MethodPost, "/api/hosts/host/stacks/web/update", body)
 		if w.Code != http.StatusBadRequest || relay.updated != "" {
 			t.Fatalf("update with %s = %d (updated %q)", body, w.Code, relay.updated)
@@ -213,7 +217,7 @@ func TestStackImagesHTTP(t *testing.T) {
 func TestStackUpdateStreamsItsSteps(t *testing.T) {
 	relay := &stackRelay{steps: []string{protocol.UpdatePulling, protocol.UpdateRecreating}}
 	s := New(testSessions, relay, nil)
-	w := authenticatedStackRequest(t, s, http.MethodPost, "/api/hosts/host/stacks/web/update", `{"service":"app"}`)
+	w := authenticatedStackRequest(t, s, http.MethodPost, "/api/hosts/host/stacks/web/update", `{"services":["app"]}`)
 	want := "event: step\ndata: {\"step\":\"pulling\"}\n\n" +
 		"event: step\ndata: {\"step\":\"recreating\"}\n\n" +
 		"event: result\ndata: {\"name\":\"web\",\"operation\":\"update\",\"success\":true"
@@ -225,7 +229,7 @@ func TestStackUpdateStreamsItsSteps(t *testing.T) {
 	}
 
 	relay.err = fmt.Errorf("%w: lost", relayDisconnected())
-	w = authenticatedStackRequest(t, s, http.MethodPost, "/api/hosts/host/stacks/web/update", `{"service":"app"}`)
+	w = authenticatedStackRequest(t, s, http.MethodPost, "/api/hosts/host/stacks/web/update", `{"services":["app"]}`)
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "event: error\ndata: {\"message\":") ||
 		!strings.Contains(w.Body.String(), `"status":503}`) || strings.Contains(w.Body.String(), "event: result") {
 		t.Fatalf("failed update = %d:\n%s", w.Code, w.Body.String())
@@ -233,7 +237,7 @@ func TestStackUpdateStreamsItsSteps(t *testing.T) {
 
 	// Before any step the failure is an ordinary HTTP error.
 	relay.steps = nil
-	w = authenticatedStackRequest(t, s, http.MethodPost, "/api/hosts/host/stacks/web/update", `{"service":"app"}`)
+	w = authenticatedStackRequest(t, s, http.MethodPost, "/api/hosts/host/stacks/web/update", `{"services":["app"]}`)
 	if w.Code != http.StatusServiceUnavailable || w.Header().Get("Content-Type") == "text/event-stream" {
 		t.Fatalf("update failing at once = %d %q", w.Code, w.Header().Get("Content-Type"))
 	}

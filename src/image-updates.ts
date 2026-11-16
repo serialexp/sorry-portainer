@@ -108,22 +108,22 @@ async function readUpdateEvents(
 }
 
 /**
- * Pulls a service's image and, when the stack runs, recreates the service.
- * onStep is told each step as the agent starts it.
+ * Pulls the services' images and, when the stack runs and every pull worked,
+ * recreates them together. onStep is told each step as the agent starts it.
  */
-export async function updateService(
+export async function updateServices(
   hostID: string,
   name: string,
-  service: string,
+  services: string[],
   onStep: (step: UpdateStep) => void = () => {},
   request: typeof fetch = fetch,
 ): Promise<StackOperation> {
   const response = await request(`${endpoint(hostID, name)}/update`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ service }),
+    body: JSON.stringify({ services }),
   });
-  const failed = `Updating ${service} failed`;
+  const failed = `Updating ${serviceNames(services)} failed`;
   if (!response.ok) throw await failure(response, failed);
   const streamed = response.headers?.get("Content-Type")?.startsWith("text/event-stream") && response.body;
   const result = streamed ? await readUpdateEvents(streamed, onStep) : ((await response.json()) as StackOperation);
@@ -305,11 +305,43 @@ function loginCheckedText(img: ServiceImage, where: string): string {
   return "";
 }
 
+/** The services whose images are behind their tags, in the check's order. */
+export function behindServices(images: ServiceImage[]): string[] {
+  return [...new Set(images.filter((img) => img.status === "behind").map((img) => img.service))];
+}
+
 /** "1 update", "3 updates"; empty without any. */
 export function updatesLabel(images: ServiceImage[]): string {
-  const behind = images.filter((img) => img.status === "behind").length;
+  const behind = behindServices(images).length;
   if (!behind) return "";
   return behind === 1 ? "1 update" : `${behind} updates`;
+}
+
+/** Services named in a sentence: "app", "app and db", "app, db and cache". */
+export function serviceNames(services: string[]): string {
+  if (services.length < 2) return services.join("");
+  return `${services.slice(0, -1).join(", ")} and ${services[services.length - 1]}`;
+}
+
+/** The confirm strip's sentence and button for updating every service that is behind. */
+export function updateAllPrompt(services: string[], stackRuns: boolean): { text: string; label: string } {
+  const names = serviceNames(services);
+  return stackRuns
+    ? {
+        text: `Pull the newest images for ${names}, then recreate them together. Other services keep running; these are down for a few seconds. If a pull fails, nothing is recreated.`,
+        label: `Update ${services.length} services`,
+      }
+    : {
+        text: `Pull the newest images for ${names}. The stack is stopped, so they use them the next time the stack starts.`,
+        label: "Pull images",
+      };
+}
+
+/** The title of a finished update's result. */
+export function updateResultTitle(services: string[], stackRuns: boolean): string {
+  const names = serviceNames(services);
+  if (stackRuns) return `Updated ${names}`;
+  return services.length === 1 ? `Pulled the newest image for ${names}` : `Pulled the newest images for ${names}`;
 }
 
 /** The confirm row's sentence and button for updating a service. */

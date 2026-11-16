@@ -91,7 +91,7 @@ func TestRealPodmanUpdateRecreatesOnlyTheService(t *testing.T) {
 	podmanOut("build", "--pull=never", "--quiet", "--tag", tag, dir)
 	newImage := podmanOut("image", "inspect", "--format", "{{.Id}}", tag)
 
-	result, err := manager.Update(ctx, "upd", "app", nil)
+	result, err := manager.Update(ctx, "upd", []string{"app"}, nil)
 	if err != nil || !result.Success {
 		t.Fatalf("update: %v: %s", err, result.Output)
 	}
@@ -105,5 +105,106 @@ func TestRealPodmanUpdateRecreatesOnlyTheService(t *testing.T) {
 	}
 	if state := podmanOut("container", "inspect", "--format", "{{.State.Status}}", project+"_app_1"); state != "running" {
 		t.Fatalf("app is %s after the update", state)
+	}
+}
+
+// TestRealPodmanUpdateRecreatesSeveralServicesTogether: one update of two
+// services whose tags moved recreates both from their new images in one
+// podman-compose call, and leaves a third alone.
+func TestRealPodmanUpdateRecreatesSeveralServicesTogether(t *testing.T) {
+	if os.Getenv("SORRY_PORTAINER_TEST_PODMAN") != "1" {
+		t.Skip("set SORRY_PORTAINER_TEST_PODMAN=1 to run the rootless Podman integration test")
+	}
+	const base = "quay.io/libpod/busybox:latest"
+	if output, err := exec.Command("podman", "image", "exists", base).CombinedOutput(); err != nil {
+		t.Fatalf("image %s not present: %v: %s", base, err, output)
+	}
+	stamp := strings.ToLower(time.Now().Format("150405"))
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	podmanOut := func(args ...string) string {
+		t.Helper()
+		out, err := exec.CommandContext(ctx, "podman", args...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("podman %v: %v: %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	tags := map[string]string{}
+	for _, service := range []string{"app", "web"} {
+		tag := "quay.io/sorry-portainer-test/update-" + service + "-" + stamp + ":latest"
+		podmanOut("tag", base, tag)
+		t.Cleanup(func() { _ = exec.Command("podman", "rmi", "--force", tag).Run() })
+		tags[service] = tag
+	}
+
+	prefix := "sorry-podman-updates-" + stamp + "-"
+	manager := New(t.TempDir(), prefix, NewComposeExecutor("/usr/bin/podman-compose"))
+	client, err := podman.NewWithPrefix(prefix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager.EnableRuntimeStatus(client)
+	manager.EnableImageChecks(taggingImages{client}, &fakeChecker{})
+	// A shell that exits on SIGTERM, so the cleanup's stops are quick
+	// (busybox sleep as PID 1 ignores it, and each stop waits 10 s).
+	sleep := "\n    command: [\"sh\", \"-c\", \"trap exit TERM; sleep 120 & wait\"]\n"
+	compose := "services:\n  app:\n    image: " + tags["app"] + sleep + "  web:\n    image: " + tags["web"] + sleep + "  other:\n    image: " + base + sleep
+	if _, err := manager.Save(ctx, "upd", compose, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	project := manager.project("upd")
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cleanupCancel()
+		if result, err := manager.Down(cleanupCtx, "upd"); err != nil {
+			t.Errorf("clean up %s: %v: %s", project, err, result.Output)
+		}
+	})
+	if result, err := manager.Up(ctx, "upd"); err != nil {
+		t.Fatalf("up: %v: %s", err, result.Output)
+	}
+	inspect := func(container string) (id, image string) {
+		t.Helper()
+		fields := strings.Fields(podmanOut("container", "inspect", "--format", "{{.Id}} {{.Image}}", container))
+		if len(fields) != 2 {
+			t.Fatalf("inspect %s: %v", container, fields)
+		}
+		return fields[0], fields[1]
+	}
+	before := map[string]string{}
+	for _, service := range []string{"app", "web", "other"} {
+		before[service], _ = inspect(project + "_" + service + "_1")
+	}
+
+	// Move both tags to new images, as a push and pull would.
+	newImages := map[string]string{}
+	for service, tag := range tags {
+		dir := t.TempDir()
+		if err := os.WriteFile(dir+"/Containerfile", []byte("FROM "+base+"\nLABEL sorry-portainer-test="+service+stamp+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		podmanOut("build", "--pull=never", "--quiet", "--tag", tag, dir)
+		newImages[service] = podmanOut("image", "inspect", "--format", "{{.Id}}", tag)
+	}
+
+	result, err := manager.Update(ctx, "upd", []string{"web", "app"}, nil)
+	if err != nil || !result.Success {
+		t.Fatalf("update: %v: %s", err, result.Output)
+	}
+	if strings.Count(result.Output, "$ podman-compose ") != 1 {
+		t.Fatalf("want one podman-compose call:\n%s", result.Output)
+	}
+	for service, image := range newImages {
+		id, running := inspect(project + "_" + service + "_1")
+		if id == before[service] || running != image {
+			t.Fatalf("%s container %s → %s runs %s, want a new container from %s\n%s", service, before[service], id, running, image, result.Output)
+		}
+		if state := podmanOut("container", "inspect", "--format", "{{.State.Status}}", project+"_"+service+"_1"); state != "running" {
+			t.Fatalf("%s is %s after the update", service, state)
+		}
+	}
+	if other, _ := inspect(project + "_other_1"); other != before["other"] {
+		t.Fatalf("other was recreated (%s → %s)\n%s", before["other"], other, result.Output)
 	}
 }

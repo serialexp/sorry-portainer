@@ -1,6 +1,13 @@
 import { createStore } from "solid-js/store";
 import { fleet, sessionEnded } from "./fleet-store";
-import { getStackImages, type ServiceImage, type UpdateStep, updateService } from "./image-updates";
+import {
+  getStackImages,
+  type ServiceImage,
+  serviceNames,
+  type UpdateStep,
+  updateResultTitle,
+  updateServices,
+} from "./image-updates";
 import { StackOperationError } from "./stack-api";
 
 // Image checks and updates for the stack page being shown. The stack page's
@@ -17,8 +24,10 @@ type ImageUpdateState = {
   error: string;
   /** The service whose confirm row is open. */
   confirm: string;
-  /** The service being updated. */
-  updating: string;
+  /** The confirm strip for updating every service that is behind is open. */
+  confirmAll: boolean;
+  /** The services being updated; empty when none is. */
+  updating: string[];
   /** The step the update reported last; empty until the first. */
   step: UpdateStep | "";
   /** The last update's result, shown with the stack's other operation results. */
@@ -37,7 +46,8 @@ const [state, setState] = createStore<ImageUpdateState>({
   checking: false,
   error: "",
   confirm: "",
-  updating: "",
+  confirmAll: false,
+  updating: [],
   step: "",
   result: null,
   completed: 0,
@@ -47,6 +57,8 @@ const [state, setState] = createStore<ImageUpdateState>({
 export const imageUpdates = state;
 
 let request = 0;
+/** Counts updates, so a step from one that ended is not shown for the next. */
+let updateRun = 0;
 
 const current = (host: string, stack: string) => state.host === host && state.stack === stack;
 
@@ -61,7 +73,8 @@ export function showImagesOf(host: string, stack: string) {
     checking: false,
     error: "",
     confirm: "",
-    updating: "",
+    confirmAll: false,
+    updating: [],
     step: "",
     result: null,
   });
@@ -95,11 +108,20 @@ export function serviceImage(service: string): ServiceImage | undefined {
 }
 
 export function askUpdate(service: string) {
-  setState({ confirm: service });
+  setState({ confirm: service, confirmAll: false });
+}
+
+export function askUpdateAll() {
+  setState({ confirm: "", confirmAll: true });
 }
 
 export function cancelUpdate() {
-  setState({ confirm: "" });
+  setState({ confirm: "", confirmAll: false });
+}
+
+/** Whether service is part of the update that is running. */
+export function isUpdating(service: string): boolean {
+  return state.updating.includes(service);
 }
 
 export function hideUpdateResult() {
@@ -110,31 +132,35 @@ export function tick() {
   setState({ now: Math.floor(Date.now() / 1000) });
 }
 
-/** Pulls the service's image and, when the stack runs, recreates it; then checks again. */
-export async function confirmUpdate(service: string, stackRuns: boolean) {
+/**
+ * Pulls the services' images and, when the stack runs, recreates them
+ * together (one service, or every one that is behind); then checks again.
+ */
+export async function confirmUpdate(services: string[], stackRuns: boolean) {
   const { host, stack } = state;
-  setState({ confirm: "", updating: service, step: "", result: null });
+  const run = [...services];
+  const id = ++updateRun;
+  setState({ confirm: "", confirmAll: false, updating: run, step: "", result: null });
   try {
-    const done = await updateService(host, stack, service, (step) => {
-      if (current(host, stack) && state.updating === service) setState({ step });
+    const done = await updateServices(host, stack, run, (step) => {
+      if (current(host, stack) && id === updateRun) setState({ step });
     });
     if (!current(host, stack)) return;
-    const title = stackRuns ? `Updated ${service}` : `Pulled the newest image for ${service}`;
-    setState({ result: { failed: false, title, output: done.output ?? "" } });
+    setState({ result: { failed: false, title: updateResultTitle(run, stackRuns), output: done.output ?? "" } });
   } catch (cause) {
     if (current(host, stack) && !sessionEnded(cause))
       setState({
         result: {
           failed: true,
-          title: cause instanceof Error ? cause.message : `Could not update ${service}.`,
+          title: cause instanceof Error ? cause.message : `Could not update ${serviceNames(run)}.`,
           output: cause instanceof StackOperationError ? cause.output : "",
         },
       });
   } finally {
     if (current(host, stack)) {
-      setState((s) => ({ updating: "", step: "", completed: s.completed + 1 }));
-      // The agent forgot its cached answer for the image, so this asks the
-      // registry for that image only; until it answers, the old answer is stale.
+      setState((s) => ({ updating: [], step: "", completed: s.completed + 1 }));
+      // The agent forgot its cached answers for the images, so this asks the
+      // registry for those images only; until it answers, the old answers are stale.
       void checkImages(false, true);
     }
   }

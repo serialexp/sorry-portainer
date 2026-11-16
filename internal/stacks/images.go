@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/serialexp/sorry-portainer/internal/imagecheck"
@@ -33,8 +34,19 @@ type RemoteChecker interface {
 
 var errImageChecksUnavailable = errors.New("this agent was started without image checks")
 
-// pullTimeout bounds one `podman pull`.
-const pullTimeout = 5 * time.Minute
+const (
+	// pullTimeout bounds one `podman pull`.
+	pullTimeout = 5 * time.Minute
+	// updatePulls is how many images an update pulls at a time. Podman
+	// already fetches one image's layers in parallel; a few pulls at once
+	// mostly overlap registry round trips.
+	updatePulls = 3
+	// recreateTimeout bounds an update's `up -d --force-recreate`.
+	recreateTimeout = 5 * time.Minute
+	// UpdateTimeout bounds a whole update: its pulls, the recreate and the
+	// checks after it. The master waits this long, plus a margin.
+	UpdateTimeout = 15 * time.Minute
+)
 
 // EnableImageChecks turns on Images and Update. Call it before serving requests.
 func (m *Manager) EnableImageChecks(images ImageSource, checker RemoteChecker) {
@@ -267,22 +279,29 @@ func compareImage(s serviceImage, index localIndex, latest string) (status, runn
 	return status, running
 }
 
-// Update pulls the image of one service and, when any container of the
-// stack runs, recreates the service with `up -d --force-recreate`, which in
-// podman-compose 1.0.6 also recreates the services it depends on. A stopped
-// stack only pulls; the service uses the image when the stack next starts.
-// The desired state does not change. progress, when not nil, is told each
-// step as it starts: protocol.UpdatePulling, then UpdateRecreating.
-func (m *Manager) Update(ctx context.Context, n, service string, progress func(step string)) (protocol.StackOperation, error) {
+// Update pulls the images of services and, when any container of the stack
+// runs, recreates them together with one `up -d --force-recreate`, which in
+// podman-compose 1.0.6 also recreates the services they depend on (once,
+// however many of them depend on it). Every image is pulled before any
+// container is touched: when a pull fails, nothing is recreated. A stopped
+// stack only pulls; its services use the images when it next starts. The
+// desired state does not change. progress, when not nil, is told each step
+// as it starts: protocol.UpdatePulling, then UpdateRecreating.
+func (m *Manager) Update(ctx context.Context, n string, names []string, progress func(step string)) (protocol.StackOperation, error) {
 	if progress == nil {
 		progress = func(string) {}
 	}
 	if !ValidName(n) {
 		return protocol.StackOperation{}, errors.New("invalid stack name")
 	}
+	if len(names) == 0 {
+		return protocol.StackOperation{}, errors.New("no service to update")
+	}
 	if m.images == nil || m.checker == nil {
 		return protocol.StackOperation{}, errImageChecksUnavailable
 	}
+	ctx, cancel := context.WithTimeout(ctx, UpdateTimeout)
+	defer cancel()
 	l := m.lock(n)
 	l.Lock()
 	defer l.Unlock()
@@ -294,36 +313,25 @@ func (m *Manager) Update(ctx context.Context, n, service string, progress func(s
 	if err != nil {
 		return protocol.StackOperation{}, err
 	}
-	index := slices.IndexFunc(services, func(s serviceImage) bool { return s.service == service })
-	if index < 0 {
-		return protocol.StackOperation{}, fmt.Errorf("stack %s has no service %q", n, service)
-	}
-	target := services[index]
-	if target.status != "" {
-		reason := target.reason
-		if reason == "" {
-			reason = "its image is " + target.status
-		}
-		return protocol.StackOperation{}, fmt.Errorf("service %s cannot be updated: %s", service, reason)
+	targets, err := updateTargets(n, services, names)
+	if err != nil {
+		return protocol.StackOperation{}, err
 	}
 	result := protocol.StackOperation{Name: n, Operation: "update"}
 	var output strings.Builder
 	progress(protocol.UpdatePulling)
-	fmt.Fprintf(&output, "$ podman pull %s\n", target.ref)
-	pullCtx, cancel := context.WithTimeout(ctx, pullTimeout)
-	id, err := m.images.Pull(pullCtx, target.ref)
-	cancel()
-	// The cached answer predates the pull either way.
-	m.checker.Forget(target.ref)
+	ids, err := m.pullAll(ctx, targets, &output)
 	if err != nil {
-		err = m.pullError(target.ref, err)
-		output.WriteString(err.Error())
 		result.Output = output.String()
 		return result, err
 	}
-	output.WriteString(id + "\n")
+	list := serviceList(targets)
 	if !stackRuns(services) {
-		output.WriteString("The stack is stopped; " + service + " uses the new image when the stack starts.\n")
+		if len(targets) == 1 {
+			fmt.Fprintf(&output, "The stack is stopped; %s uses the new image when the stack starts.\n", list)
+		} else {
+			fmt.Fprintf(&output, "The stack is stopped; %s use the new images when the stack starts.\n", list)
+		}
 		result.Output, result.Success = output.String(), true
 		return result, nil
 	}
@@ -333,11 +341,14 @@ func (m *Manager) Update(ctx context.Context, n, service string, progress func(s
 		result.Output = output.String()
 		return result, err
 	}
-	args := []string{"-p", m.project(n), "-f", runtimeComposeFile, "up", "-d", "--force-recreate", service}
+	args := []string{"-p", m.project(n), "-f", runtimeComposeFile, "up", "-d", "--force-recreate"}
+	for _, t := range targets {
+		args = append(args, t.service)
+	}
 	progress(protocol.UpdateRecreating)
 	fmt.Fprintf(&output, "$ podman-compose %s\n", strings.Join(args, " "))
-	runCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	defer cancel()
+	runCtx, cancelRun := context.WithTimeout(ctx, recreateTimeout)
+	defer cancelRun()
 	out, err := m.executor.Run(runCtx, args, m.dir(n), stack.Environment)
 	output.WriteString(m.scrub(out))
 	if err == nil && !plan.empty() {
@@ -346,9 +357,9 @@ func (m *Manager) Update(ctx context.Context, n, service string, progress func(s
 		}
 	}
 	// podman-compose 1.0.6 exits 0 even when `podman run` failed, so the
-	// update succeeded only if the service now runs the pulled image.
+	// update succeeded only if each service now runs its pulled image.
 	if err == nil {
-		if err = m.checkRunsImage(runCtx, n, service, id); err != nil {
+		if err = m.checkRunImages(runCtx, n, targets, ids); err != nil {
 			output.WriteString("\n" + err.Error())
 		}
 	}
@@ -356,15 +367,124 @@ func (m *Manager) Update(ctx context.Context, n, service string, progress func(s
 	return result, err
 }
 
-// checkRunsImage verifies that every container of service runs and was
-// created from image, and that there is at least one.
-func (m *Manager) checkRunsImage(ctx context.Context, n, service, image string) error {
+// updateTargets picks the services an update names, in the Compose file's
+// order, once each, and refuses one that is not in the stack or whose image
+// cannot be pulled (pinned, local, unresolved).
+func updateTargets(n string, services []serviceImage, names []string) ([]serviceImage, error) {
+	wanted := make(map[string]bool, len(names))
+	for _, name := range names {
+		if !slices.ContainsFunc(services, func(s serviceImage) bool { return s.service == name }) {
+			return nil, fmt.Errorf("stack %s has no service %q", n, name)
+		}
+		wanted[name] = true
+	}
+	targets := make([]serviceImage, 0, len(wanted))
+	for _, s := range services {
+		if !wanted[s.service] {
+			continue
+		}
+		if s.status != "" {
+			reason := s.reason
+			if reason == "" {
+				reason = "its image is " + s.status
+			}
+			return nil, fmt.Errorf("service %s cannot be updated: %s", s.service, reason)
+		}
+		targets = append(targets, s)
+	}
+	return targets, nil
+}
+
+// pullAll pulls each distinct reference of targets, updatePulls at a time,
+// and returns the image ID each was pulled as. Each pull's command and
+// answer go to output in the targets' order. Every reference's cached check
+// is forgotten, since it predates the pull either way. The error joins
+// every failed pull.
+func (m *Manager) pullAll(ctx context.Context, targets []serviceImage, output *strings.Builder) (map[string]string, error) {
+	var refs []string
+	for _, t := range targets {
+		if !slices.Contains(refs, t.ref) {
+			refs = append(refs, t.ref)
+		}
+	}
+	ids := make([]string, len(refs))
+	errs := make([]error, len(refs))
+	slots := make(chan struct{}, updatePulls)
+	var wg sync.WaitGroup
+	for i, ref := range refs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			select {
+			case slots <- struct{}{}:
+			case <-ctx.Done():
+				errs[i] = ctx.Err()
+				return
+			}
+			defer func() { <-slots }()
+			pullCtx, cancel := context.WithTimeout(ctx, pullTimeout)
+			defer cancel()
+			ids[i], errs[i] = m.images.Pull(pullCtx, ref)
+		}()
+	}
+	wg.Wait()
+	pulled := make(map[string]string, len(refs))
+	var failures []error
+	for i, ref := range refs {
+		m.checker.Forget(ref)
+		fmt.Fprintf(output, "$ podman pull %s\n", ref)
+		if errs[i] != nil {
+			failure := m.pullError(ref, errs[i])
+			output.WriteString(failure.Error() + "\n")
+			failures = append(failures, failure)
+			continue
+		}
+		pulled[ref] = ids[i]
+		output.WriteString(ids[i] + "\n")
+	}
+	if len(failures) > 0 {
+		if len(targets) > 1 {
+			output.WriteString("Nothing was recreated: every image is pulled before any service is.\n")
+		}
+		return nil, errors.Join(failures...)
+	}
+	return pulled, nil
+}
+
+// serviceList names services for a sentence: "app", "app and db",
+// "app, db and cache".
+func serviceList(targets []serviceImage) string {
+	names := make([]string, len(targets))
+	for i, t := range targets {
+		names[i] = t.service
+	}
+	if len(names) == 1 {
+		return names[0]
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+}
+
+// checkRunImages verifies that each target runs the image its reference was
+// pulled as.
+func (m *Manager) checkRunImages(ctx context.Context, n string, targets []serviceImage, ids map[string]string) error {
 	all, _, err := m.containersByProject(ctx)
 	if err != nil {
 		return err
 	}
+	var failures []error
+	for _, t := range targets {
+		if err := checkRunsImage(all[m.project(n)], t.service, ids[t.ref]); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	return errors.Join(failures...)
+}
+
+// checkRunsImage verifies that every container of service among
+// containers runs and was created from image, and that there is at least one.
+func checkRunsImage(containers []podman.ProjectContainer, service, image string) error {
 	found := false
-	for _, c := range all[m.project(n)] {
+	for _, c := range containers {
 		if c.Service != service {
 			continue
 		}

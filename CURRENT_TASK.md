@@ -1,5 +1,10 @@
 # Current task: move jp1 from Docker to Podman 6 — phases 1–3 done (switched 2026-11-08); next, the reboot experiment and phase 4. v0.2.10 (image update check and Update per service) is released and deployed to jp1 and hel1 (2026-11-12).
 
+## Update all images of a stack (rapid-owl, 2026-11-16)
+
+- Bart: "Can we update all the images at the same time?" Chosen: pull all, then one recreate; the button next to "N updates". Built and captured in Wheat as "Stack updates: Update all pulls every image, then recreates them together"; see `docs/design/image-updates.md` (Done, "Update all"). Protocol version 6: master and agents must be deployed together. Not released.
+- Leftovers on dev local-a: stack `update-all` (box, deb, side) is still running; a browser Stop hung in the browser tool before the click (no compose process ran). The scratch master state in `/run/user/1000/sp-ui-scratch` can be removed.
+
 ## Registry logins (rapid-owl, 2026-11-12), released in v0.2.11; Docker Hub fix for v0.2.12
 
 - Bart: private Docker Hub images can't be checked or pulled; the agent account on jp1/hel1 has no login files. Design `docs/design/registry-logins.md`, all decisions made by Bart (master's secret store, dashboard page, all hosts, push and keep with a per-host tmpfs auth.json, show after passphrase, test via an agent, registry or namespace keys, username in the clear, reuse the tmpfs file on agent restart, agent pre-pulls before `up`, corrupt file → start empty). Reviewed by Codex and Antigravity; findings applied (see its Review section). Design board: `project/RegistryLogins.dc.html` in the design artifact; Bart's placement notes are in the doc's follow-up section.

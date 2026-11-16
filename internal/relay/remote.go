@@ -11,12 +11,16 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/serialexp/sorry-portainer/internal/protocol"
+	"github.com/serialexp/sorry-portainer/internal/stacks"
 )
 
 const (
 	DefaultRequestTimeout = 10 * time.Second
 	// Stack operations run podman-compose and may legitimately take several minutes.
 	StackOperationTimeout = 6 * time.Minute
+	// StackUpdateTimeout covers an update's pulls and recreate, which the
+	// agent bounds by stacks.UpdateTimeout.
+	StackUpdateTimeout = stacks.UpdateTimeout + time.Minute
 	// StackImagesTimeout covers an image check: registry requests of 15
 	// seconds each, four at a time, and build-time lookups for moved tags.
 	StackImagesTimeout = 45 * time.Second
@@ -331,16 +335,16 @@ func (r *Remote) StackImages(ctx context.Context, hostID, name string, force boo
 	return out, err
 }
 
-// UpdateStackService pulls one service's image and recreates the service
-// when the stack runs. onStep, when not nil, is told each step as the agent
-// starts it (protocol.UpdatePulling, protocol.UpdateRecreating).
-func (r *Remote) UpdateStackService(ctx context.Context, hostID, name, service string, onStep func(string)) (protocol.StackOperation, error) {
+// UpdateStackServices pulls the services' images and, when the stack runs,
+// recreates them together. onStep, when not nil, is told each step as the
+// agent starts it (protocol.UpdatePulling, protocol.UpdateRecreating).
+func (r *Remote) UpdateStackServices(ctx context.Context, hostID, name string, services []string, onStep func(string)) (protocol.StackOperation, error) {
 	s, err := r.session(hostID)
 	if err != nil {
 		return protocol.StackOperation{}, err
 	}
 	var out protocol.StackOperation
-	err = s.callWithProgress(ctx, "stacks.update", protocol.StackUpdateRequest{Name: name, Service: service}, &out, StackOperationTimeout, onStep)
+	err = s.callWithProgress(ctx, "stacks.update", protocol.StackUpdateRequest{Name: name, Services: services}, &out, StackUpdateTimeout, onStep)
 	return out, err
 }
 

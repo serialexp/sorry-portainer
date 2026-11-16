@@ -56,7 +56,7 @@ type Relay interface {
 	SaveStack(context.Context, string, protocol.StackSave) (protocol.StackSaved, error)
 	StackOperation(context.Context, string, string, string) (protocol.StackOperation, error)
 	StackImages(context.Context, string, string, bool) (protocol.StackImages, error)
-	UpdateStackService(context.Context, string, string, string, func(string)) (protocol.StackOperation, error)
+	UpdateStackServices(context.Context, string, string, []string, func(string)) (protocol.StackOperation, error)
 	SyncSecrets(context.Context, string, protocol.SecretSync) (protocol.SecretSyncResult, error)
 	RetainSecrets(context.Context, string, []string) error
 	SyncRegistries(context.Context, string, protocol.EncodedRegistrySync) (protocol.RegistrySynced, error)
@@ -234,7 +234,7 @@ func (s *Server) hostOperation(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if r.Method == http.MethodPost && parts[3] == "update" {
-			s.updateService(w, r, parts[0], parts[2])
+			s.updateServices(w, r, parts[0], parts[2])
 			return
 		}
 		if r.Method == http.MethodPost && (parts[3] == "up" || parts[3] == "down" || parts[3] == "restart") {

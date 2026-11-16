@@ -28,6 +28,9 @@ type fakeImages struct {
 	// reference present.
 	absent   map[string]bool
 	pullErrs map[string]error
+	// ids are the image IDs particular references pull as; others pull as
+	// 0123456789ab.
+	ids map[string]string
 }
 
 func (f *fakeImages) LocalImages(context.Context) ([]podman.LocalImage, error) {
@@ -49,6 +52,9 @@ func (f *fakeImages) Pull(_ context.Context, ref string) (string, error) {
 	}
 	if f.pullErr == nil {
 		delete(f.absent, ref)
+	}
+	if id, ok := f.ids[ref]; ok {
+		return id, f.pullErr
 	}
 	return "0123456789ab", f.pullErr
 }
@@ -199,7 +205,7 @@ func TestImagesWithoutChecksOrRuntime(t *testing.T) {
 	if _, err := m.Images(context.Background(), "homes", false); !errors.Is(err, errImageChecksUnavailable) {
 		t.Fatalf("without image checks: %v", err)
 	}
-	if _, err := m.Update(context.Background(), "homes", "app", nil); !errors.Is(err, errImageChecksUnavailable) {
+	if _, err := m.Update(context.Background(), "homes", []string{"app"}, nil); !errors.Is(err, errImageChecksUnavailable) {
 		t.Fatalf("update without image checks: %v", err)
 	}
 	m.EnableImageChecks(&fakeImages{}, &fakeChecker{})
@@ -228,20 +234,29 @@ type recreatingExecutor struct {
 	image   string
 	state   string
 	remove  bool
+	// images are the image IDs particular services come back with; others
+	// come back with image.
+	images map[string]string
 }
 
 func (e *recreatingExecutor) Run(ctx context.Context, args []string, dir string, env map[string]string) (string, error) {
 	out, err := e.recordingExecutor.Run(ctx, args, dir, env)
-	service := args[len(args)-1]
+	services := args[slices.Index(args, "--force-recreate")+1:]
 	var kept []podman.ProjectContainer
 	for _, c := range e.lister.containers[e.project] {
-		if c.Service != service {
+		if !slices.Contains(services, c.Service) {
 			kept = append(kept, c)
 		}
 	}
 	if !e.remove {
-		kept = append(kept, podman.ProjectContainer{Name: "agent-homes_" + service + "_1", Service: service,
-			Image: "docker.io/aeolun/homes:latest", ImageID: e.image, State: e.state})
+		for _, service := range services {
+			image := e.image
+			if id, ok := e.images[service]; ok {
+				image = id
+			}
+			kept = append(kept, podman.ProjectContainer{Name: "agent-homes_" + service + "_1", Service: service,
+				Image: "docker.io/aeolun/homes:latest", ImageID: image, State: e.state})
+		}
 	}
 	e.lister.containers[e.project] = kept
 	return out, err
@@ -262,7 +277,7 @@ func TestUpdateRunningStackPullsAndRecreatesTheService(t *testing.T) {
 	})
 	executor := recreating(m, "0123456789ab", "running")
 	var steps []string
-	result, err := m.Update(context.Background(), "homes", "app", func(step string) { steps = append(steps, step) })
+	result, err := m.Update(context.Background(), "homes", []string{"app"}, func(step string) { steps = append(steps, step) })
 	if err != nil || !result.Success || result.Operation != "update" || result.Name != "homes" {
 		t.Fatalf("update = %+v, %v", result, err)
 	}
@@ -310,7 +325,7 @@ func TestUpdateFailsWhenTheServiceDoesNotRunTheNewImage(t *testing.T) {
 			})
 			e := recreating(m, tc.image, tc.state)
 			e.remove = tc.remove
-			result, err := m.Update(context.Background(), "homes", "app", nil)
+			result, err := m.Update(context.Background(), "homes", []string{"app"}, nil)
 			if err == nil || result.Success || !strings.Contains(result.Output, tc.want) {
 				t.Fatalf("update = %+v, %v; want %q", result, err, tc.want)
 			}
@@ -323,7 +338,7 @@ func TestUpdateStoppedStackOnlyPulls(t *testing.T) {
 		{Name: "agent-homes_app_1", Service: "app", Image: "docker.io/aeolun/homes:latest", ImageID: "old", State: "exited"},
 	})
 	var steps []string
-	result, err := m.Update(context.Background(), "homes", "db", func(step string) { steps = append(steps, step) })
+	result, err := m.Update(context.Background(), "homes", []string{"db"}, func(step string) { steps = append(steps, step) })
 	if err != nil || !result.Success {
 		t.Fatalf("update = %+v, %v", result, err)
 	}
@@ -343,7 +358,7 @@ func TestUpdatePullFailureIsAFailedOperation(t *testing.T) {
 		{Name: "agent-homes_app_1", Service: "app", Image: "docker.io/aeolun/homes:latest", ImageID: "old", State: "running"},
 	})
 	images.pullErr = errors.New("podman pull: exit status 125: unauthorized")
-	result, err := m.Update(context.Background(), "homes", "app", nil)
+	result, err := m.Update(context.Background(), "homes", []string{"app"}, nil)
 	if err == nil || result.Success || result.Operation != "update" || !strings.Contains(result.Output, "unauthorized") {
 		t.Fatalf("update = %+v, %v", result, err)
 	}
@@ -363,7 +378,7 @@ func TestUpdateRefusesWhatCannotBePulled(t *testing.T) {
 		"built":     "Compose builds it on the host",
 		"templated": "uses variables",
 	} {
-		if _, err := m.Update(context.Background(), "homes", service, nil); err == nil || !strings.Contains(err.Error(), want) {
+		if _, err := m.Update(context.Background(), "homes", []string{service}, nil); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("update %s: %v, want %q", service, err, want)
 		}
 	}
@@ -381,6 +396,134 @@ func TestFailureKindsMapToTheProtocol(t *testing.T) {
 	} {
 		if got := failureKind(in); got != want {
 			t.Errorf("failureKind(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// Updating several services pulls each distinct image once, then recreates
+// them in one Compose call, in the Compose file's order.
+func TestUpdateSeveralServicesPullsAllThenRecreatesTogether(t *testing.T) {
+	m, images, checker, _ := imageManager(t, []podman.ProjectContainer{
+		{Name: "agent-homes_app_1", Service: "app", Image: "docker.io/aeolun/homes:latest", ImageID: "old", State: "running"},
+		{Name: "agent-homes_worker_1", Service: "worker", Image: "docker.io/aeolun/homes:latest", ImageID: "old", State: "running"},
+		{Name: "agent-homes_db_1", Service: "db", Image: "docker.io/library/mysql:8", ImageID: "mysql", State: "running"},
+	})
+	images.ids = map[string]string{"docker.io/library/mysql:8": "mysql-new"}
+	executor := recreating(m, "0123456789ab", "running")
+	executor.images = map[string]string{"db": "mysql-new"}
+	var steps []string
+	result, err := m.Update(context.Background(), "homes", []string{"db", "worker", "app", "app"}, func(step string) { steps = append(steps, step) })
+	if err != nil || !result.Success {
+		t.Fatalf("update = %+v, %v", result, err)
+	}
+	if want := []string{protocol.UpdatePulling, protocol.UpdateRecreating}; !reflect.DeepEqual(steps, want) {
+		t.Fatalf("steps = %v, want %v", steps, want)
+	}
+	pulled := images.pulledSnapshot()
+	slices.Sort(pulled)
+	if want := []string{"docker.io/aeolun/homes:latest", "docker.io/library/mysql:8"}; !reflect.DeepEqual(pulled, want) {
+		t.Fatalf("pulled %v, want each image once: %v", pulled, want)
+	}
+	calls := executor.callsSnapshot()
+	wantArgs := []string{"-p", m.project("homes"), "-f", runtimeComposeFile, "up", "-d", "--force-recreate", "app", "worker", "db"}
+	if len(calls) != 1 || !reflect.DeepEqual(calls[0].args, wantArgs) {
+		t.Fatalf("compose calls = %+v, want one: %v", calls, wantArgs)
+	}
+	if len(checker.forgotten) != 2 {
+		t.Fatalf("forgotten = %v", checker.forgotten)
+	}
+	// The output follows the services' order, whatever order the pulls finish in.
+	homes := strings.Index(result.Output, "$ podman pull docker.io/aeolun/homes:latest\n0123456789ab\n")
+	mysql := strings.Index(result.Output, "$ podman pull docker.io/library/mysql:8\nmysql-new\n")
+	if homes < 0 || mysql < homes {
+		t.Fatalf("output = %q", result.Output)
+	}
+}
+
+// A failed pull stops the update before any container is touched, and every
+// failed pull is reported.
+func TestUpdateSeveralServicesRecreatesNothingWhenAPullFails(t *testing.T) {
+	m, images, checker, executor := imageManager(t, []podman.ProjectContainer{
+		{Name: "agent-homes_app_1", Service: "app", Image: "docker.io/aeolun/homes:latest", ImageID: "old", State: "running"},
+		{Name: "agent-homes_db_1", Service: "db", Image: "docker.io/library/mysql:8", ImageID: "mysql", State: "running"},
+	})
+	images.pullErrs = map[string]error{
+		"docker.io/library/mysql:8": errors.New("exit status 125: manifest unknown"),
+		"quay.io/team/mirror:1":     errors.New("exit status 125: unauthorized"),
+	}
+	result, err := m.Update(context.Background(), "homes", []string{"app", "db", "mirror"}, nil)
+	if err == nil || result.Success {
+		t.Fatalf("update = %+v, %v", result, err)
+	}
+	for _, want := range []string{"pull docker.io/library/mysql:8: exit status 125: manifest unknown", "pull quay.io/team/mirror:1: exit status 125: unauthorized"} {
+		if !strings.Contains(err.Error(), want) || !strings.Contains(result.Output, want) {
+			t.Errorf("error %q / output %q lack %q", err, result.Output, want)
+		}
+	}
+	if !strings.Contains(result.Output, "Nothing was recreated") {
+		t.Fatalf("output = %q", result.Output)
+	}
+	if calls := executor.callsSnapshot(); len(calls) != 0 {
+		t.Fatalf("compose ran after a failed pull: %+v", calls)
+	}
+	if len(images.pulledSnapshot()) != 3 || len(checker.forgotten) != 3 {
+		t.Fatalf("pulled %v, forgotten %v: every image is tried and forgotten", images.pulledSnapshot(), checker.forgotten)
+	}
+}
+
+func TestUpdateSeveralServicesChecksEachRunsItsImage(t *testing.T) {
+	m, images, _, _ := imageManager(t, []podman.ProjectContainer{
+		{Name: "agent-homes_app_1", Service: "app", Image: "docker.io/aeolun/homes:latest", ImageID: "old", State: "running"},
+		{Name: "agent-homes_db_1", Service: "db", Image: "docker.io/library/mysql:8", ImageID: "mysql", State: "running"},
+	})
+	images.ids = map[string]string{"docker.io/library/mysql:8": "mysql-new"}
+	// db comes back on its old image.
+	executor := recreating(m, "0123456789ab", "running")
+	executor.images = map[string]string{"db": "mysql"}
+	result, err := m.Update(context.Background(), "homes", []string{"app", "db"}, nil)
+	if err == nil || result.Success || !strings.Contains(result.Output, "agent-homes_db_1 runs image mysql, not the pulled mysql-new") || strings.Contains(result.Output, "app_1 runs") {
+		t.Fatalf("update = %+v, %v", result, err)
+	}
+}
+
+func TestUpdateSeveralServicesOfAStoppedStackOnlyPulls(t *testing.T) {
+	m, images, _, executor := imageManager(t, nil)
+	result, err := m.Update(context.Background(), "homes", []string{"db", "cache"}, nil)
+	if err != nil || !result.Success || len(executor.callsSnapshot()) != 0 || len(images.pulledSnapshot()) != 2 {
+		t.Fatalf("update = %+v, %v, compose calls %d", result, err, len(executor.callsSnapshot()))
+	}
+	if !strings.Contains(result.Output, "The stack is stopped; db and cache use the new images when the stack starts.") {
+		t.Fatalf("output = %q", result.Output)
+	}
+}
+
+func TestUpdateRefusesTheWholeListForOneBadService(t *testing.T) {
+	m, images, _, _ := imageManager(t, nil)
+	for _, tc := range []struct {
+		names []string
+		want  string
+	}{
+		{nil, "no service to update"},
+		{[]string{"app", "pinned"}, "service pinned cannot be updated"},
+		{[]string{"app", "nope"}, `has no service "nope"`},
+	} {
+		if _, err := m.Update(context.Background(), "homes", tc.names, nil); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("update %v: %v, want %q", tc.names, err, tc.want)
+		}
+	}
+	if len(images.pulledSnapshot()) != 0 {
+		t.Fatalf("pulled %v", images.pulledSnapshot())
+	}
+}
+
+func TestServiceList(t *testing.T) {
+	for want, names := range map[string][]string{"app": {"app"}, "app and db": {"app", "db"}, "app, db and cache": {"app", "db", "cache"}} {
+		targets := make([]serviceImage, len(names))
+		for i, name := range names {
+			targets[i].service = name
+		}
+		if got := serviceList(targets); got != want {
+			t.Errorf("serviceList(%v) = %q, want %q", names, got, want)
 		}
 	}
 }

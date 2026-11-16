@@ -17,21 +17,25 @@ import {
 } from "./icons";
 import {
   askUpdate,
+  askUpdateAll,
   cancelUpdate,
   checkImages,
   confirmUpdate,
   hideUpdateResult,
   imageUpdates,
+  isUpdating,
   serviceImage,
   showImagesOf,
   tick,
 } from "./image-update-store";
 import {
+  behindServices,
   checkFailed,
   checkedText,
   imageStatusLine,
   updateStepText,
   registryChecked,
+  updateAllPrompt,
   updateDetail,
   updatePrompt,
   updatesLabel,
@@ -67,12 +71,22 @@ import {
   type StackOperation,
 } from "./stack-api";
 
+/** Whether any container of the stack runs, which decides whether an update recreates. */
+const stackRunning = (services: StackService[]) => services.some((s) => s.state === "running");
+
+/** No update or forced check runs, so an Update may be offered. */
+const updateIdle = () => !imageUpdates.updating.length && !imageUpdates.checking;
+
 /**
  * A stack's services with whether their images are still what their tags
- * point to: the updates count, when the images were checked, and Check now.
+ * point to: the updates count with Update all, when the images were
+ * checked, and Check now.
  */
 function ServicesSection(props: { name: string; services: StackService[] }) {
   const count = () => new Set(props.services.map((s) => s.service)).size;
+  const behind = () => behindServices(imageUpdates.services);
+  // With one service behind its row's Update is the same thing.
+  const canUpdateAll = () => behind().length > 1 && updateIdle() && !imageUpdates.confirmAll;
   const checkLine = () => {
     if (imageUpdates.checking) return "Checking images…";
     if (imageUpdates.error) return `Couldn’t check images: ${imageUpdates.error}`;
@@ -88,6 +102,17 @@ function ServicesSection(props: { name: string; services: StackService[] }) {
         <div class="stack-services-tools">
           <Show when={updatesLabel(imageUpdates.services)}>
             {(label) => <span class="warn-chip dotted">{label()}</span>}
+          </Show>
+          <Show when={canUpdateAll()}>
+            <button
+              class="add-button solid"
+              type="button"
+              aria-label={`Update all ${behind().length} services to their newest images`}
+              onClick={() => askUpdateAll()}
+            >
+              <ArrowUpIcon />
+              Update all
+            </button>
           </Show>
           <span
             class="stack-services-checked"
@@ -105,7 +130,7 @@ function ServicesSection(props: { name: string; services: StackService[] }) {
             class="small-button"
             classList={{ checking: imageUpdates.checking }}
             type="button"
-            disabled={imageUpdates.checking || imageUpdates.loading || !!imageUpdates.updating}
+            disabled={imageUpdates.checking || imageUpdates.loading || imageUpdates.updating.length > 0}
             onClick={() => checkImages(true)}
           >
             <RefreshIcon size={13} />
@@ -113,14 +138,50 @@ function ServicesSection(props: { name: string; services: StackService[] }) {
           </button>
         </div>
       </div>
+      <Show when={imageUpdates.confirmAll && behind().length > 0}>
+        <UpdateAllConfirm services={behind()} stackRuns={stackRunning(props.services)} />
+      </Show>
       <ServiceTable name={props.name} services={props.services} />
     </section>
   );
 }
 
+/** The strip under the Services header that confirms updating every service that is behind. */
+function UpdateAllConfirm(props: { services: string[]; stackRuns: boolean }) {
+  const prompt = () => updateAllPrompt(props.services, props.stackRuns);
+  return (
+    <div class="stack-services-confirm">
+      <div class="update-confirm" role="group" aria-label="Update all services">
+        <div class="update-confirm-text">
+          <span>{prompt().text}</span>
+          <For each={props.services}>
+            {(service) => (
+              <Show when={serviceImage(service)}>
+                {(img) => (
+                  <span class="update-confirm-detail">
+                    {service}: {updateDetail(img(), imageUpdates.now)}
+                  </span>
+                )}
+              </Show>
+            )}
+          </For>
+        </div>
+        <div class="update-confirm-actions">
+          <button class="add-button" type="button" onClick={() => cancelUpdate()}>
+            Cancel
+          </button>
+          <button class="add-button solid" type="button" onClick={() => confirmUpdate(props.services, props.stackRuns)}>
+            {prompt().label}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** A stack's services, one row per container; a service's image state and Update show on its first row. */
 function ServiceTable(props: { name: string; services: StackService[] }) {
-  const stackRuns = () => props.services.some((s) => s.state === "running");
+  const stackRuns = () => stackRunning(props.services);
   const firstOfService = (index: number) =>
     props.services.findIndex((s) => s.service === props.services[index].service) === index;
   return (
@@ -163,8 +224,7 @@ function WaitingNote(props: { stack: Stack; hostID: string }) {
 function ImageStatus(props: { service: string }) {
   const line = () => {
     const img = serviceImage(props.service);
-    if (imageUpdates.updating === props.service)
-      return { text: updateStepText(imageUpdates.step), tone: "warn busy", title: "" };
+    if (isUpdating(props.service)) return { text: updateStepText(imageUpdates.step), tone: "warn busy", title: "" };
     if (imageUpdates.checking && img && registryChecked(img.status))
       return { text: "Checking…", tone: "muted busy", title: "" };
     if (!img) return imageUpdates.loading ? { text: "Checking…", tone: "muted busy", title: "" } : undefined;
@@ -201,7 +261,11 @@ function UpdateConfirm(props: { service: string; stackRuns: boolean }) {
           <button class="add-button" type="button" onClick={() => cancelUpdate()}>
             Cancel
           </button>
-          <button class="add-button solid" type="button" onClick={() => confirmUpdate(props.service, props.stackRuns)}>
+          <button
+            class="add-button solid"
+            type="button"
+            onClick={() => confirmUpdate([props.service], props.stackRuns)}
+          >
             {prompt().label}
           </button>
         </div>
@@ -231,8 +295,8 @@ function ServiceRow(props: { service: StackService; first: boolean; stackRuns: b
     props.first &&
     serviceImage(props.service.service)?.status === "behind" &&
     imageUpdates.confirm !== props.service.service &&
-    !imageUpdates.updating &&
-    !imageUpdates.checking;
+    !imageUpdates.confirmAll &&
+    updateIdle();
   const updateLabel = () =>
     `Update ${props.service.service} to the newest ${serviceImage(props.service.service)?.image ?? "image"}`;
   return (

@@ -446,7 +446,7 @@ func (a *Agent) handle(ctx context.Context, operation string, payload json.RawMe
 		if err != nil {
 			return nil, err
 		}
-		return operationResult(a.Stacks.Update(ctx, request.Name, request.Service, report))
+		return operationResult(a.Stacks.Update(ctx, request.Name, request.Services, report))
 	}
 	request, err := decodePayload[protocol.StackSave](payload)
 	if err != nil {
