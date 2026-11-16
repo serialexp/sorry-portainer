@@ -1,9 +1,9 @@
 # The release the hosts run. Gothab release assets have no by-tag URL, so
 # each binary is pinned by its asset URL and the SHA-256 from SHA256SUMS.
-sorry_portainer_version: v0.2.13
-sorry_portainer_server_binary_url: "https://gothab.io/api/v1/repos/serialexp/sorry-portainer/releases/d74bc029-ef81-411b-b4c3-e953ddd60aa4/assets/e78b295b-ab97-4da7-be64-9b513c75f4b7"
-sorry_portainer_server_binary_sha256: 7a6d3a8a4da050163c3cdc8df03067c6ae5d78caa18cd5aa4d9e8bea5f03c83c
-sorry_portainer_agent_binary_url: "https://gothab.io/api/v1/repos/serialexp/sorry-portainer/releases/d74bc029-ef81-411b-b4c3-e953ddd60aa4/assets/f1308dfb-61fa-47f7-933a-bdfb6c1bbe27"
-sorry_portainer_agent_binary_sha256: 9ac72f9a1a29a8a8c726bc64a64bbff846892c1461891b7affad020943d8fb1d
-sorry_portainer_cli_binary_url: "https://gothab.io/api/v1/repos/serialexp/sorry-portainer/releases/d74bc029-ef81-411b-b4c3-e953ddd60aa4/assets/2a54a329-7114-4720-815a-aba58700283b"
-sorry_portainer_cli_binary_sha256: 37ec72f62c874190235d5028a57a0c50d949e1514caaa7b5f68a8ac843196b47
+sorry_portainer_version: v0.2.14
+sorry_portainer_server_binary_url: "https://gothab.io/api/v1/repos/serialexp/sorry-portainer/releases/fc7936f2-55bf-4191-be4e-f200ca54f2da/assets/858c2145-38aa-4e5b-830b-491e676b1ab7"
+sorry_portainer_server_binary_sha256: f97db9cc5db72584f1ba8508024b0a537239c80f1c675a3c176b9468ec2ecf90
+sorry_portainer_agent_binary_url: "https://gothab.io/api/v1/repos/serialexp/sorry-portainer/releases/fc7936f2-55bf-4191-be4e-f200ca54f2da/assets/a2b0a6b3-4460-47ad-a70a-f0630b6c77c1"
+sorry_portainer_agent_binary_sha256: 4948c122ed44ae1d9d57638ce1769c87c707b22a8a0ce516e0a7c976638e26ad
+sorry_portainer_cli_binary_url: "https://gothab.io/api/v1/repos/serialexp/sorry-portainer/releases/fc7936f2-55bf-4191-be4e-f200ca54f2da/assets/58edf747-d8c9-41d0-a11a-59b92532058f"
+sorry_portainer_cli_binary_sha256: b353d46f1c16a1fe7496c6d12ac84f1d029a50297a264aea55d4e6810aad94d3
