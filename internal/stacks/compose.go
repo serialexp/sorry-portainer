@@ -343,10 +343,12 @@ func checkSecretsDirFree(service string, mapping *yaml.Node) error {
 // runtimeCompose returns the file podman-compose runs. Secret-bearing
 // services lose their secrets list and gain the hook annotations and the
 // /run/secrets tmpfs; the top-level secrets section is dropped so Podman never
-// creates its own, disk-backed secrets. A file without secrets is returned
-// unchanged.
+// creates its own, disk-backed secrets. Unless the file says otherwise, it
+// also keeps the stack out of a pod (see pinNoPod). A file without secrets
+// that already sets x-podman.in_pod is returned unchanged.
 func (c *composeDocument) runtimeCompose(original []byte, hostID, stack string) ([]byte, error) {
-	if !c.hasSecrets && c.plan.empty() {
+	pinned := pinNoPod(c.root)
+	if !c.hasSecrets && c.plan.empty() && !pinned {
 		return original, nil
 	}
 	services := mappingValue(c.root, "services")
@@ -441,6 +443,26 @@ func removeKey(mapping *yaml.Node, key string) {
 			return
 		}
 	}
+}
+
+// pinNoPod sets x-podman.in_pod to false unless the file sets it, and says
+// whether it did. podman-compose 1.0.6 runs a stack's containers without a
+// pod; 1.5.0, which Podman 6 needs, puts them in pod_<project> by default.
+// Pinning keeps every stack as it ran before the upgrade. A file's own
+// in_pod, or an x-podman that is not a mapping, is left to podman-compose.
+func pinNoPod(root *yaml.Node) bool {
+	off := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "false"}
+	settings := mappingValue(root, "x-podman")
+	switch {
+	case settings == nil:
+		root.Content = append(root.Content, scalar("x-podman"),
+			&yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: []*yaml.Node{scalar("in_pod"), off}})
+		return true
+	case settings.Kind == yaml.MappingNode && mappingValue(settings, "in_pod") == nil:
+		settings.Content = append(settings.Content, scalar("in_pod"), off)
+		return true
+	}
+	return false
 }
 
 func scalar(value string) *yaml.Node {

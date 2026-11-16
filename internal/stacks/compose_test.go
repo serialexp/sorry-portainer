@@ -111,8 +111,8 @@ func TestRuntimeComposeExtendsExistingAnnotationsAndTmpfs(t *testing.T) {
 	}
 }
 
-func TestRuntimeComposeWithoutSecretsIsUnchanged(t *testing.T) {
-	source := []byte("services:\n  app:\n    image: x   # odd spacing kept\n")
+func TestRuntimeComposeWithItsOwnPodSettingIsUnchanged(t *testing.T) {
+	source := []byte("services:\n  app:\n    image: x   # odd spacing kept\nx-podman:\n  in_pod: true\n")
 	doc, err := parseCompose(source)
 	if err != nil {
 		t.Fatal(err)
@@ -120,6 +120,47 @@ func TestRuntimeComposeWithoutSecretsIsUnchanged(t *testing.T) {
 	out, err := doc.runtimeCompose(source, "h", "web")
 	if err != nil || string(out) != string(source) {
 		t.Fatalf("%q %v", out, err)
+	}
+}
+
+// runtimeInPod is the x-podman.in_pod the runtime file gives podman-compose,
+// and the rest of x-podman.
+func runtimeInPod(t *testing.T, source string) (any, map[string]any) {
+	t.Helper()
+	doc, err := parseCompose([]byte(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := doc.runtimeCompose([]byte(source), "h", "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed struct {
+		Services map[string]any `yaml:"services"`
+		XPodman  map[string]any `yaml:"x-podman"`
+	}
+	if err := yaml.Unmarshal(out, &parsed); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if parsed.Services["app"] == nil {
+		t.Fatalf("lost the service:\n%s", out)
+	}
+	return parsed.XPodman["in_pod"], parsed.XPodman
+}
+
+func TestRuntimeComposeKeepsStacksOutOfPods(t *testing.T) {
+	if inPod, _ := runtimeInPod(t, "services:\n  app:\n    image: x\n"); inPod != false {
+		t.Errorf("no x-podman: in_pod = %#v, want false", inPod)
+	}
+	inPod, settings := runtimeInPod(t, "services:\n  app:\n    image: x\nx-podman:\n  pod_args: [\"--infra=false\"]\n")
+	if inPod != false || settings["pod_args"] == nil {
+		t.Errorf("x-podman without in_pod: %#v", settings)
+	}
+	if inPod, _ := runtimeInPod(t, "services:\n  app:\n    image: x\nx-podman:\n  in_pod: mypod\n"); inPod != "mypod" {
+		t.Errorf("the file's own in_pod became %#v", inPod)
+	}
+	if inPod, _ := runtimeInPod(t, "services:\n  app:\n    image: x\n    secrets: [s]\nsecrets:\n  s:\n"); inPod != false {
+		t.Errorf("with secrets: in_pod = %#v, want false", inPod)
 	}
 }
 

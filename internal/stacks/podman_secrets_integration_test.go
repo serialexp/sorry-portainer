@@ -94,7 +94,7 @@ func TestRealPodmanStackSecrets(t *testing.T) {
 	// server keeps serving vault; emptying vault stands in for the fresh
 	// memory of a restarted agent.
 	startAgent := func(boot string) *Manager {
-		m := New(stacksRoot, prefix, NewComposeExecutor("/usr/bin/podman-compose"))
+		m := New(stacksRoot, prefix, NewComposeExecutor(testComposeProvider()))
 		m.EnableSecrets(SecretSupport{HostID: hostID, Vault: vault, Containers: client})
 		m.Logf = t.Logf
 		m.SetBootID(boot)
@@ -133,10 +133,7 @@ secrets:
 			if result, err := manager.Down(cleanupCtx, name); err != nil {
 				t.Errorf("clean up %s: %v: %s", name, err, result.Output)
 			}
-			// podman-compose 1.0.6 `down` leaves the project network behind.
-			if out, err := exec.CommandContext(cleanupCtx, "podman", "network", "rm", manager.project(name)+"_default").CombinedOutput(); err != nil {
-				t.Errorf("remove network: %v: %s", err, out)
-			}
+			removeProjectNetwork(cleanupCtx, t, manager.project(name))
 		})
 	}
 	project := manager.project("web")

@@ -27,7 +27,7 @@ func TestRealPodmanComposeStack(t *testing.T) {
 		t.Fatalf("image %s not present: %v: %s", image, err, output)
 	}
 	prefix := "sorry-podman-test-" + strings.ToLower(time.Now().Format("150405")) + "-"
-	manager := New(t.TempDir(), prefix, NewComposeExecutor("/usr/bin/podman-compose"))
+	manager := New(t.TempDir(), prefix, NewComposeExecutor(testComposeProvider()))
 	client, err := podman.NewWithPrefix(prefix)
 	if err != nil {
 		t.Fatal(err)
@@ -45,6 +45,7 @@ func TestRealPodmanComposeStack(t *testing.T) {
 		if result, err := manager.Down(cleanupCtx, "smoke"); err != nil {
 			t.Errorf("clean up %s: %v: %s", project, err, result.Output)
 		}
+		removeProjectNetwork(cleanupCtx, t, project)
 	})
 	result, err := manager.Up(ctx, "smoke")
 	if err != nil {
@@ -77,7 +78,7 @@ func TestRealPodmanEnvironmentChangeRecreates(t *testing.T) {
 		t.Fatalf("image %s not present: %v: %s", image, err, output)
 	}
 	prefix := "sorry-podman-env-" + strings.ToLower(time.Now().Format("150405")) + "-"
-	manager := New(t.TempDir(), prefix, NewComposeExecutor("/usr/bin/podman-compose"))
+	manager := New(t.TempDir(), prefix, NewComposeExecutor(testComposeProvider()))
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	compose := "services:\n  sleeper:\n    image: " + image + "\n    command: [\"sleep\", \"120\"]\n    environment:\n      MODE: ${MODE}\n"
@@ -91,6 +92,7 @@ func TestRealPodmanEnvironmentChangeRecreates(t *testing.T) {
 		if result, err := manager.Down(cleanupCtx, "env"); err != nil {
 			t.Errorf("clean up %s: %v: %s", project, err, result.Output)
 		}
+		removeProjectNetwork(cleanupCtx, t, project)
 	})
 	if result, err := manager.Up(ctx, "env"); err != nil {
 		t.Fatalf("up: %v: %s", err, result.Output)

@@ -90,6 +90,9 @@ func main() {
 	if err != nil {
 		log.Fatalf("registry logins: %v", err)
 	}
+	if err := checkCompose(ctx, client, cfg.ComposeProvider); err != nil {
+		log.Fatal(err)
+	}
 	// Podman cannot report volume sizes, so a background scan measures them.
 	client.StartVolumeSizeScan(ctx, podman.DefaultVolumeSizeInterval, log.Printf)
 
@@ -163,6 +166,22 @@ func main() {
 // its environment, so clearing it here covers all of them.
 func detachFromServiceUnit() error {
 	return os.Unsetenv("INVOCATION_ID")
+}
+
+// checkCompose refuses to start with a podman-compose that cannot drive this
+// host's Podman, so the mismatch shows at deploy time instead of when a stack
+// is next brought up.
+func checkCompose(ctx context.Context, client *podman.Client, provider string) error {
+	info, err := client.Info(ctx)
+	if err != nil {
+		return fmt.Errorf("read the Podman version: %w", err)
+	}
+	version, err := stacks.CheckComposeProvider(ctx, provider, info.EngineVersion)
+	if err != nil {
+		return err
+	}
+	log.Printf("compose: %s %s, Podman %s", provider, version, info.EngineVersion)
+	return nil
 }
 
 // readBootID returns the kernel's random ID for this boot. The stack manager

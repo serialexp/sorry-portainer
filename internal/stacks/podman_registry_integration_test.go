@@ -177,7 +177,7 @@ func TestRealPodmanPrivateRegistry(t *testing.T) {
 	app := reg.host + "/private/app"
 	reg.push(t, ctx, base, app+":1", "v1")
 	prefix := "sorry-podman-registry-" + stamp + "-"
-	manager := New(t.TempDir(), prefix, NewComposeExecutor("/usr/bin/podman-compose"))
+	manager := New(t.TempDir(), prefix, NewComposeExecutor(testComposeProvider()))
 	manager.Logf = logf
 	client, err := podman.NewWithPrefix(prefix)
 	if err != nil {
@@ -207,6 +207,7 @@ func TestRealPodmanPrivateRegistry(t *testing.T) {
 		if result, err := manager.Down(cleanupCtx, "priv"); err != nil {
 			t.Errorf("clean up %s: %v: %s", project, err, result.Output)
 		}
+		removeProjectNetwork(cleanupCtx, t, project)
 	})
 	var outputs []string
 
@@ -272,7 +273,7 @@ func TestRealPodmanPrivateRegistry(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(pullDir, "compose.yaml"), []byte("services:\n  app:\n    image: "+app+":2\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	out, err := NewComposeExecutor("/usr/bin/podman-compose").Run(ctx, []string{"-p", prefix + "pull", "-f", "compose.yaml", "pull"}, pullDir, nil)
+	out, err := NewComposeExecutor(testComposeProvider()).Run(ctx, []string{"-p", prefix + "pull", "-f", "compose.yaml", "pull"}, pullDir, nil)
 	outputs = append(outputs, out)
 	if exists, existsErr := client.ImageExists(ctx, app+":2"); err != nil || existsErr != nil || !exists {
 		t.Fatalf("podman-compose pull did not use the agent's logins: %v, %v\n%s", err, existsErr, out)

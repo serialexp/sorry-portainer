@@ -50,7 +50,7 @@ func TestRealPodmanUpdateRecreatesOnlyTheService(t *testing.T) {
 	t.Cleanup(func() { _ = exec.Command("podman", "rmi", "--force", tag).Run() })
 
 	prefix := "sorry-podman-update-" + stamp + "-"
-	manager := New(t.TempDir(), prefix, NewComposeExecutor("/usr/bin/podman-compose"))
+	manager := New(t.TempDir(), prefix, NewComposeExecutor(testComposeProvider()))
 	client, err := podman.NewWithPrefix(prefix)
 	if err != nil {
 		t.Fatal(err)
@@ -68,6 +68,7 @@ func TestRealPodmanUpdateRecreatesOnlyTheService(t *testing.T) {
 		if result, err := manager.Down(cleanupCtx, "upd"); err != nil {
 			t.Errorf("clean up %s: %v: %s", project, err, result.Output)
 		}
+		removeProjectNetwork(cleanupCtx, t, project)
 	})
 	if result, err := manager.Up(ctx, "upd"); err != nil {
 		t.Fatalf("up: %v: %s", err, result.Output)
@@ -139,7 +140,7 @@ func TestRealPodmanUpdateRecreatesSeveralServicesTogether(t *testing.T) {
 	}
 
 	prefix := "sorry-podman-updates-" + stamp + "-"
-	manager := New(t.TempDir(), prefix, NewComposeExecutor("/usr/bin/podman-compose"))
+	manager := New(t.TempDir(), prefix, NewComposeExecutor(testComposeProvider()))
 	client, err := podman.NewWithPrefix(prefix)
 	if err != nil {
 		t.Fatal(err)
@@ -160,6 +161,7 @@ func TestRealPodmanUpdateRecreatesSeveralServicesTogether(t *testing.T) {
 		if result, err := manager.Down(cleanupCtx, "upd"); err != nil {
 			t.Errorf("clean up %s: %v: %s", project, err, result.Output)
 		}
+		removeProjectNetwork(cleanupCtx, t, project)
 	})
 	if result, err := manager.Up(ctx, "upd"); err != nil {
 		t.Fatalf("up: %v: %s", err, result.Output)
