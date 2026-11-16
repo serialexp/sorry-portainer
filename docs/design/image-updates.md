@@ -104,6 +104,15 @@ Tick items as they land and move them to Done.
   `side` left running, the result "Updated box and deb"; single-service
   Update still worked; the strip fits at phone width.
 
+- [x] **Extended — Podman 6 needs podman-compose 1.5.** The first Update
+  all on jp1 (2026-11-17) failed before recreating anything: 24.04's
+  podman-compose 1.0.6 cannot `up` an existing project on Podman 6. Hosts
+  now get 1.5.0 (see `docs/design/podman-agent.md`). 1.5.0 recreates the
+  named services and their dependencies as 1.0.6 did, but it also waits for
+  `condition: service_healthy` dependencies, so an update of a stack whose
+  dependency never turns healthy (jp1-homes' mysql healthcheck) waits until
+  the 5-minute recreate timeout.
+
 ### Outstanding
 
 - [ ] **Open — states the design does not cover.** Images pinned by digest,

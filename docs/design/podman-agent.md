@@ -30,7 +30,8 @@ items as they land and move them to Done.
 
 - [ ] **Phase 1 — deployment verification.** Test lifecycle under the dedicated service user and on Ubuntu 26.04; the development services currently run as Bart, not the newly provisioned service user.
 - [ ] **Decision needed — one-off services after a reboot.** Bringing a stack back also starts containers that had exited on purpose; Docker only restarts containers with a restart policy. Options in `docs/design/stack-secrets.md`.
-- [ ] **`down` leaves the project network.** podman-compose 1.0.6 does not remove `<project>_default`; stacks leak one network per `down` (seen again 2026-11-09: `sorry-local-a-health-demo_default` stayed after `down`).
+- [ ] **`down` leaves the project network.** podman-compose 1.0.6 does not remove `<project>_default`; stacks leak one network per `down` (seen again 2026-11-09: `sorry-local-a-health-demo_default` stayed after `down`). Follow-up (2026-11-17): agent hosts now get podman-compose 1.5.0 from podman-ubuntu v6.1.4-3, whose `down` removes the network; it remains on development machines with 1.0.6.
+- [x] **Extended — podman-compose 1.5.0 on Podman 6.** Podman 6.0 prints `.Labels` in `ps` templates as a string, and podman-compose 1.0.6 reads the config hash with `index .Labels`, so its `up` failed on jp1 once a project had containers (found 2026-11-17 by an Update all of jp1-homes, which recreated nothing). Bart chose to backport: podman-ubuntu v6.1.4-3 builds podman-compose 1.5.0 for 24.04 and 26.04, and its smoke test runs a second `up` and a `--force-recreate`. The agent refuses to start with podman-compose older than 1.5.0 on Podman 6 (`stacks.CheckComposeProvider`), and the runtime compose file sets `x-podman.in_pod: false` unless the stack sets it, since 1.5.0 would otherwise move every stack into a pod. The live tests run against any podman-compose (`SORRY_PORTAINER_TEST_COMPOSE`) and pass with 1.0.6 and 1.5.0.
 
 ## Why this exists
 

@@ -401,6 +401,13 @@ groovewhale (97: postgres, media-http, realtime-core, web). Besides those, only
   (`media-http:8081`, `realtime-core:8080`, `web:8080`) resolving on `caddy`.
   Two stacks have a service called `app` on `caddy`, but nothing routes by
   that name.
+  Follow-up (2026-11-17): agent hosts now run podman-compose 1.5.0
+  (podman-ubuntu v6.1.4-3; 1.0.6 cannot `up` an existing project on
+  Podman 6). 1.5.0 enforces `condition: service_healthy`: `up` waits, with no
+  limit, until the dependency reports healthy. homes' mysql healthcheck
+  (`mysqladmin ping -h localhost`) has always failed under Podman (the socket
+  isn't where mysqladmin looks; `-h 127.0.0.1` over TCP exits 0), so until it
+  is fixed any `up` of homes would leave `app` and `worker` waiting.
 - **Networks.** The external `caddy` network has to exist under the agent user
   first (`podman network create caddy`). Other networks become
   `jp1-<stack>_<net>`. groovewhale's `internal` stays `internal: true`.

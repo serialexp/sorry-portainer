@@ -1,5 +1,13 @@
 # Current task: move jp1 from Docker to Podman 6 — phases 1–3 done (switched 2026-11-08); next, the reboot experiment and phase 4. v0.2.10 (image update check and Update per service) is released and deployed to jp1 and hel1 (2026-11-12).
 
+## Podman 6 and podman-compose 1.5.0 (rapid-owl, 2026-11-17)
+
+- Bart's first Update all on jp1-homes failed before recreating anything: podman-compose 1.0.6 reads `index .Labels`, which Podman 6 refuses. Bart chose "Backport via podman-ubuntu".
+- podman-ubuntu: commit 096d714 (podman-compose 1.5.0 package, smoke test of a second `up` and `--force-recreate`), tag v6.1.4-3, release run 6c20e63b passed (both releases, four smokes). Local builds and smokes passed too.
+- sorry-portainer v0.2.14 (Wheat change "Podman 6: refuse podman-compose older than 1.5, keep stacks out of pods, live tests run any podman-compose"): startup check, `x-podman.in_pod: false` in runtime compose files, live-test provider override and network cleanup. Released, pinned with podman-ubuntu v6.1.4-3, deployed 2026-11-17 (changed=15, then 0). Both agents log `compose: /usr/bin/podman-compose 1.5.0, Podman 6.1.4`; all 20 jp1 containers untouched.
+- Before anyone runs `up` or Update on jp1-homes: its mysql healthcheck always fails (`-h localhost` uses a socket), and 1.5.0 waits for `service_healthy` without limit. Change it to `-h 127.0.0.1` (Bart's call; saving recreates homes). groovewhale's dependencies are healthy (its `web` is unhealthy, but nothing depends on it).
+- Not pushed: the v0.2.14 pin change and these docs.
+
 ## Update all images of a stack (rapid-owl, 2026-11-16)
 
 - Bart: "Can we update all the images at the same time?" Chosen: pull all, then one recreate; the button next to "N updates". Built and captured in Wheat as "Stack updates: Update all pulls every image, then recreates them together"; see `docs/design/image-updates.md` (Done, "Update all"). Protocol version 6: master and agents must be deployed together. Not released.
