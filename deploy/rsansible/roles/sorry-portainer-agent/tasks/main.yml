@@ -8,6 +8,8 @@
 
 - import_tasks: podman.yml
 
+- import_tasks: apparmor.yml
+
 - name: Let unprivileged users bind low ports
   copy:
     dest: /etc/sysctl.d/60-sorry-portainer-ports.conf
