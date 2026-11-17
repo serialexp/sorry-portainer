@@ -111,7 +111,9 @@ Tick items as they land and move them to Done.
   named services and their dependencies as 1.0.6 did, but it also waits for
   `condition: service_healthy` dependencies, so an update of a stack whose
   dependency never turns healthy (jp1-homes' mysql healthcheck) waits until
-  the 5-minute recreate timeout.
+  the 5-minute recreate timeout. podman-ubuntu revision 4 patches that wait
+  into a failure ("container X is unhealthy") once Podman reports the
+  dependency unhealthy.
 
 ### Outstanding
 

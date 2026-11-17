@@ -1,34 +1,47 @@
-# A host MySQL's AppArmor profile (/usr/sbin/mysqld) attaches by executable
-# path, so it also confines a container whose image runs /usr/sbin/mysqld.
-# The profile does not let crun signal that process, so `podman stop` is
-# denied both SIGTERM and SIGKILL and hangs, with compose's recreate stuck
-# behind it (jp1-homes, 2026-11-17: apparmor="DENIED" operation="signal"
-# profile="/usr/sbin/mysqld" comm="crun"). The local override is the file
-# the package's profile includes for site changes; it ships empty.
+# AppArmor profiles that packages attach by executable path also confine a
+# container whose image runs the same path: the host profile for
+# /usr/sbin/mysqld confines the mysql image's mysqld. Rootless Podman
+# cannot name a profile of its own (it reports AppArmor as not enabled, and
+# `--security-opt apparmor=unconfined` does not stop the attachment), so the
+# host profile has to let the container runtime through. Without it crun's
+# SIGTERM and SIGKILL are denied and `podman stop` hangs, with compose's
+# recreate stuck behind it (jp1-homes, 2026-11-17: apparmor="DENIED"
+# operation="signal" profile="/usr/sbin/mysqld" comm="crun").
+#
+# The local override is the file each packaged profile includes for site
+# changes; it ships empty. Only the profiles of server daemons that an image
+# plausibly runs are listed (sorry_portainer_apparmor_container_profiles);
+# profiles the host lacks are skipped. A profile that also denies the
+# container's files shows up as denials in the kernel log, per case.
 
-- name: Look for the host MySQL AppArmor profile
-  stat:
-    path: /etc/apparmor.d/usr.sbin.mysqld
-  register: sorry_portainer_apparmor_mysqld
+- name: List the host's AppArmor profile files
+  command:
+    argv: [ls, /etc/apparmor.d]
+  register: sorry_portainer_apparmor_files
+  changed_when: false
+  failed_when: false
+  check_mode: false
   tags: [sorry-portainer, apparmor]
 
-- name: Let the container runtime signal a containerised mysqld
+- name: Let the container runtime signal processes those profiles confine
   copy:
-    dest: /etc/apparmor.d/local/usr.sbin.mysqld
+    dest: "/etc/apparmor.d/local/{{ item }}"
     content: |
       # Managed by sorry-portainer: container runtimes stop containers
-      # whose image runs /usr/sbin/mysqld.
+      # whose image runs the confined program.
       signal (receive) peer=crun,
       signal (receive) peer=unconfined,
     owner: root
     group: root
     mode: "0644"
+  loop: "{{ sorry_portainer_apparmor_container_profiles }}"
+  when: item in sorry_portainer_apparmor_files.stdout_lines
   register: sorry_portainer_apparmor_local
-  when: sorry_portainer_apparmor_mysqld.stat.exists
   tags: [sorry-portainer, apparmor]
 
-- name: Reload the MySQL AppArmor profile
+- name: Reload the changed AppArmor profiles
   command:
-    argv: [apparmor_parser, --replace, /etc/apparmor.d/usr.sbin.mysqld]
-  when: sorry_portainer_apparmor_mysqld.stat.exists and sorry_portainer_apparmor_local.changed
+    argv: [apparmor_parser, --replace, "/etc/apparmor.d/{{ item.item }}"]
+  loop: "{{ sorry_portainer_apparmor_local.results }}"
+  when: item.changed | default(false)
   tags: [sorry-portainer, apparmor]

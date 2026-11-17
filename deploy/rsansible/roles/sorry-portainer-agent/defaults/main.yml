@@ -17,6 +17,15 @@ sorry_portainer_agent_unprivileged_port_start: ""
 sorry_portainer_ubuntu_versions:
   noble: "24.04"
   resolute: "26.04"
+# Host AppArmor profiles (files in /etc/apparmor.d) that an image's program can
+# match by path, and so confine; each gets a local override letting the
+# container runtime signal it (tasks/apparmor.yml). Absent profiles are skipped.
+sorry_portainer_apparmor_container_profiles:
+  - usr.sbin.mysqld
+  - usr.sbin.chronyd
+  - usr.sbin.rsyslogd
+  - usr.sbin.haveged
+  - usr.bin.tcpdump
 # The master's state directory and binary, for issuing enrollment tokens.
 sorry_portainer_master_state_dir: /var/lib/sorry-portainer
 sorry_portainer_master_bin: /usr/local/bin/sorry-portainer-server

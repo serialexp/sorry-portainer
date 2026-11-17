@@ -408,6 +408,9 @@ groovewhale (97: postgres, media-http, realtime-core, web). Besides those, only
   (`mysqladmin ping -h localhost`) has always failed under Podman (the socket
   isn't where mysqladmin looks; `-h 127.0.0.1` over TCP exits 0), so until it
   is fixed any `up` of homes would leave `app` and `worker` waiting.
+  (Fixed 2026-11-17: Bart changed the check to `-h 127.0.0.1`. podman-ubuntu
+  revision 4 also patches podman-compose to fail the start with an error when
+  a dependency is unhealthy, has no healthcheck or has stopped.)
 - **Networks.** The external `caddy` network has to exist under the agent user
   first (`podman network create caddy`). Other networks become
   `jp1-<stack>_<net>`. groovewhale's `internal` stays `internal: true`.
